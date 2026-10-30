@@ -1,7 +1,7 @@
-# RTS Cooling Load v2.0.0 — API reference
+# RTS Cooling Load v2.1.0 — API reference
 
 `const rts = require('./rts-cooling-load.js')` (Node.js), or load the file with a `<script>` tag (browser globals).
-`rts.RTS_COOLING_LOAD_VERSION` is `'2.0.0'`.
+`rts.RTS_COOLING_LOAD_VERSION` is `'2.1.0'`.
 
 Units: SI. Temperatures °C, areas m², U-factors W/(m²·K), loads W, angles degrees.
 24-value series are indexed 0–23 for hours 1–24. Monthly arrays are indexed 0–11 for January–December.
@@ -48,8 +48,20 @@ No climatic data and no conduction or radiant time factor tables are included.
 - `carpet`: `true | false`
 - `furnFrac`: furnishing fraction of floor area, 0–1
 - `mode`: `'nonsolar' | 'solar'`
-- `opt`: `{W, D, H}` zone dimensions (m), `glassFrac` (glazed fraction of the exterior wall), `partFrac` (partition fraction of the total wall area), and solver settings `dt`, `iters`, `maxCyc` (the web application uses `dt: 60, iters: 4, maxCyc: 80`)
+- `opt`: `{W, D, H}` zone dimensions (m), `glassFrac` (glazed fraction of the exterior wall), `partFrac` (partition fraction of the total wall area). Legacy `dt`, `iters`, `maxCyc` fields are accepted but do not override the solver constants; the actual configuration is returned in `settings`.
 - Returns `{rtf, balance, cycles, converged, settings}`: `rtf` — 24 values (%); `balance` — energy balance of the zone response (1 = exact)
+
+### `rts2ComputeSurfaces(spec, mode)`
+
+Computes the same result for an explicit surface assembly, using the current hourly radiation coefficient in each iteration of the cyclic heat-balance solve.
+
+- `spec`: at least four surfaces, each `{name, area, layers, hc, solarTarget?, solarShare?}`.
+- `area`: positive surface area (m²); `hc`: convection coefficient (W/(m²·K)).
+- `layers`: nonempty array of material codes used by `rts3Kernel()`, for example `['plas15', 'brick100', 'plas15']`. Codes are keys of `RTS2_MAT`, which supplies thickness and physical properties; these are not `MATERIALS` names or CTS layer objects.
+- `mode`: `'nonsolar' | 'solar'`.
+- Nonsolar input is distributed by emissivity-weighted area. Solar input is distributed by area over surfaces with `solarTarget: true`, or by explicit `solarShare` fractions if any are supplied. Explicit shares must be nonnegative and sum to 1; callers are responsible for validating them.
+- Returns `{rtf, balance, cycles, converged, settings}` as above. Check `converged` and `balance` before accepting a result.
+- Throws for an invalid mode, fewer than four surfaces, no solar target when using area distribution, a singular matrix, or a nonpositive calculated load.
 
 ## Solar and window
 

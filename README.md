@@ -6,7 +6,7 @@ Single file, no dependencies, no build step. Works in Node.js (`require`) and in
 
 > This engine is the calculation part of the ezyRTS web application ([ezyhvac.com](https://ezyhvac.com)). The user interface is **not** part of this repository.
 
-**Version 2.0.0** replaces the table-based v1.0.0 engine. It is not backward compatible (see [Changes from v1.0.0](#changes-from-v100)).
+**Version 2.1.0** updates the radiant heat-balance solver and hourly temperature profile, and adds explicit surface assemblies. The existing v2 API remains available; numerical results can change. See [Changes from v2.0.0](#changes-from-v200). The v2 engine replaces the table-based v1.0.0 engine and is not backward compatible with v1 (see [Changes from v1.0.0](#changes-from-v100)).
 
 ## What it does
 
@@ -91,6 +91,15 @@ CITATION.cff             citation metadata
 LICENSE, LICENSE.txt     MIT licence
 ```
 
+## Changes from v2.0.0
+
+- The radiant heat-balance matrix and forcing now use the current hourly radiation coefficients on each iteration. The reference-zone energy balances are within 1e-6 of unity.
+- `rts2ComputeSurfaces(spec, mode)` accepts explicit surface areas, layer assemblies and convection coefficients, with optional solar shares. `rts2Compute()` delegates to this solver.
+- `PDR_PROFILE_24` follows the hourly profile supplied with the v2.1.0 software.
+- Regression references, package version and citation metadata are updated to v2.1.0. Existing bilingual glazing descriptions are retained.
+
+These are numerical regression checks against the supplied software, not independent engineering validation. See [CHANGELOG.md](CHANGELOG.md) for release details.
+
 ## Changes from v1.0.0
 
 - Conduction and radiant time factors are computed at run time; the tabulated `WALL_CTS`, `ROOF_CTS`, `NSRTS` and `SRTS` are removed.
@@ -101,7 +110,7 @@ LICENSE, LICENSE.txt     MIT licence
 
 ## Citing this software
 
-Please cite this software if you use it in academic work — see [`CITATION.cff`](CITATION.cff). The accompanying SoftwareX article will be added when published.
+Please cite this software if you use it in academic work — see [`CITATION.cff`](CITATION.cff). The accompanying article is listed in the supplied metadata for Results in Engineering; publication details will be added when available.
 
 ## License
 

@@ -4,6 +4,10 @@
 // Run: node test/regression.js
 'use strict';
 const e = require('../rts-cooling-load.js');
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + m); };
 const sum = a => a.reduce((x, y) => x + y, 0);
@@ -12,10 +16,11 @@ const sum = a => a.reduce((x, y) => x + y, 0);
 const optA = { W: 22, D: 2, H: 2.6, glassFrac: 0.12, partFrac: 0.75, dt: 60, iters: 4, maxCyc: 80 };
 const ns = e.rts2Compute('M', false, 0, 'nonsolar', optA);
 const so = e.rts2Compute('M', false, 0, 'solar', optA);
-ok(ns.rtf[0].toFixed(3) === '14.410', `nonsolar RTF hour 0 = ${ns.rtf[0].toFixed(3)} % (ref 14.410)`);
-ok(so.rtf[0].toFixed(3) === '16.243', `solar RTF hour 0 = ${so.rtf[0].toFixed(3)} % (ref 16.243)`);
-ok(ns.balance.toFixed(6) === '1.000136' && so.balance.toFixed(6) === '1.000731',
-   `energy balance ${ns.balance.toFixed(6)} / ${so.balance.toFixed(6)} (ref 1.000136 / 1.000731)`);
+ok(ns.rtf[0].toFixed(3) === '14.413', `nonsolar RTF hour 0 = ${ns.rtf[0].toFixed(3)} % (ref 14.413)`);
+ok(so.rtf[0].toFixed(3) === '16.252', `solar RTF hour 0 = ${so.rtf[0].toFixed(3)} % (ref 16.252)`);
+ok(Math.abs(ns.balance-1) < 1e-6 && Math.abs(so.balance-1) < 1e-6,
+   `energy balance ${ns.balance.toFixed(6)} / ${so.balance.toFixed(6)} (within 1e-6 of unity)`);
+ok(ns.converged && so.converged, 'both reference zones converge');
 ok(Math.abs(sum(ns.rtf) - 100) < 1e-6 && Math.abs(sum(so.rtf) - 100) < 1e-6, 'each RTF series sums to 100 %');
 
 // 6 m x 6 m x 3 m zone, 50 % glazing, furniture fraction 0.5
@@ -48,6 +53,35 @@ ok(n === e.COMPONENT_PRESETS.length && worst < 1e-3,
    `CTS U = 1/R identity over ${n} presets: |relative error| ${best.toExponential(2)} to ${worst.toExponential(2)}` +
    ` (largest: ${worstName}; acceptance tolerance 1e-3)`);
 ok(sums, 'each CTS series sums to 100 %');
+
+// v2.1.0 explicit surface assemblies and solar distribution.
+const surfaces = [
+  { name: 'floor', area: 36, layers: e.RTS2_CONSTR.M.floor, hc: 3, solarTarget: true },
+  { name: 'ceiling', area: 36, layers: e.RTS2_CONSTR.M.ceil, hc: 3 },
+  ...[1, 2, 3, 4].map(i => ({ name: 'wall'+i, area: 18, layers: e.RTS2_CONSTR.M.wall, hc: e.RTS2_HCV }))
+];
+const solarArea = e.rts2ComputeSurfaces(surfaces, 'solar');
+const solarShare = e.rts2ComputeSurfaces(surfaces.map((s, i) => ({...s, solarShare: i===0 ? 1 : 0})), 'solar');
+const wallShare = e.rts2ComputeSurfaces(surfaces.map((s, i) => ({...s, solarShare: i===2 ? 1 : 0})), 'solar');
+const customNs = e.rts2ComputeSurfaces(surfaces, 'nonsolar');
+ok([solarArea, solarShare, wallShare, customNs].every(r => r.converged && Math.abs(r.balance-1)<1e-6 && Math.abs(sum(r.rtf)-100)<1e-6),
+   'custom surface assemblies converge and conserve energy');
+ok(solarArea.rtf.every((v, i) => Math.abs(v-solarShare.rtf[i])<1e-10), 'explicit floor solar share matches area distribution');
+ok(Math.abs(wallShare.rtf[0]-solarShare.rtf[0])>1e-3, 'changing the solar target changes the response');
+assert.throws(() => e.rts2ComputeSurfaces(surfaces, 'invalid'), RangeError);
+assert.throws(() => e.rts2ComputeSurfaces(surfaces.slice(0, 3), 'nonsolar'), /at least four/);
+assert.throws(() => e.rts2ComputeSurfaces(surfaces.map(s => ({...s, solarTarget: false})), 'solar'), /No surface/);
+ok(true, 'custom surface solver rejects invalid mode, too few surfaces and missing solar target');
+
+ok(e.RTS_COOLING_LOAD_VERSION===require('../package.json').version && e.RTS_COOLING_LOAD_VERSION==='2.1.0', 'engine and package versions agree');
+ok(JSON.stringify(e.PDR_PROFILE_24)===JSON.stringify([88,92,95,98,100,98,91,74,55,38,23,13,5,0,0,6,14,24,39,50,59,68,75,82]),
+   'hourly outdoor temperature range profile matches v2.1.0');
+
+// Browser script loading must remain usable without CommonJS or a DOM.
+const browser = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../rts-cooling-load.js'), 'utf8'), browser);
+ok(vm.runInContext("RTS_COOLING_LOAD_VERSION==='2.1.0' && typeof rts2ComputeSurfaces==='function' && shgcAtAngle({shgc0:0.35,curve:'D'},40)>0", browser),
+   'browser globals load and calculate without CommonJS or a DOM');
 
 console.log(`TOTAL pass=${pass} fail=${fail}`);
 process.exit(fail ? 1 : 0);

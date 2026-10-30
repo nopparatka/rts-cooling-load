@@ -1,5 +1,5 @@
 /**
- * RTS Cooling Load v2.0.0 — open-source JavaScript engine implementing the
+ * RTS Cooling Load v2.1.0 — open-source JavaScript engine implementing the
  * ASHRAE Radiant Time Series (RTS) method for nonresidential cooling load
  * calculation (ASHRAE Handbook—Fundamentals, Chapter 18).
  *
@@ -468,6 +468,12 @@ function rts2Compute(cls, carpet, furnFrac, mode, opt={}){
   add('ceil',  Af, c.ceil,      RTS2_HCD, false);
   const Afu=2*furnFrac*Af;
   if(Afu>1e-10) for(let k=0;k<4;k++) add('furn'+(k+1), Afu/4, RTS2_FURN, RTS2_HCV, true);
+  return rts2ComputeSurfaces(spec, mode);
+}
+
+/** Compute RTS for an explicit surface assembly; see docs/API.md. */
+function rts2ComputeSurfaces(spec, mode){
+  if(mode!=='nonsolar' && mode!=='solar') throw new RangeError("mode must be 'nonsolar' or 'solar'.");
   if(spec.length<4) throw new Error('Zone needs at least four surfaces for the Carroll network.');
 
   const areas=spec.map(s=>s.area);
@@ -475,18 +481,19 @@ function rts2Compute(cls, carpet, furnFrac, mode, opt={}){
   // hr_base per Carroll: 4*sigma*Tref^3 / (1/F + (1-eps)/eps), Tref = 300 K
   const hrBase=geo.map(F=>4*RTS2_SIG*Math.pow(300,3)/(1/F + (1-RTS2_EPS)/RTS2_EPS));
 
-  // Per-surface cyclic operator: conduction kernel + surface film, inverted once.
-  const ops=spec.map((s,i)=>{
-    const K=rts3Kernel(s.layers);
+  // Rebuild each cyclic operator with the current hourly radiation coefficient.
+  const kernels=spec.map(s=>rts3Kernel(s.layers));
+  const buildOp=i=>{
+    const K=kernels[i], s=spec[i];
     const M=[];
     for(let r=0;r<24;r++){
       const row=new Array(24);
       for(let cc=0;cc<24;cc++) row[cc]=-K[(r-cc+24)%24];
-      row[r]+= s.hc + hrBase[i];
+      row[r]+= s.hc + hr[i][r];
       M.push(row);
     }
     return M;
-  });
+  };
 
   // Pulse distribution: nonsolar over every surface by emissivity-weighted
   // area; solar over floor + furnishings by area (physically consistent, and
@@ -495,6 +502,8 @@ function rts2Compute(cls, carpet, furnFrac, mode, opt={}){
   if(mode==='nonsolar'){
     let tot=0; for(const s of spec) tot+=RTS2_EPS*s.area;
     for(let i=0;i<spec.length;i++) w[i]=RTS2_EPS*spec[i].area/tot;
+  } else if(spec.some(s=>s.solarShare!==undefined)){
+    for(let i=0;i<spec.length;i++) w[i]=spec[i].solarShare||0;
   } else {
     let tot=0; for(const s of spec) if(s.solarTarget) tot+=s.area;
     if(!(tot>0)) throw new Error('No surface available for the solar distribution.');
@@ -517,9 +526,9 @@ function rts2Compute(cls, carpet, furnFrac, mode, opt={}){
       const s=spec[i], rhs=new Array(24);
       for(let h=0;h<24;h++){
         const qp = h===0 ? Q*w[i]/s.area : 0;
-        rhs[h]= s.hc*RTS2_TA + hrBase[i]*mrt[h] + qp;
+        rhs[h]= s.hc*RTS2_TA + hr[i][h]*mrt[h] + qp;
       }
-      Ts[i]=Float64Array.from(rts3DenseSolve(ops[i], rhs));
+      Ts[i]=Float64Array.from(rts3DenseSolve(buildOp(i), rhs));
       for(let h=0;h<24;h++){
         hr[i][h]=(0.865 + Ts[i][h]/200)*hrBase[i];
         let num=0, den=0;
@@ -1073,8 +1082,8 @@ function extractWeatherData(aoa, countryTzTable) {
 
 // Hour 1..24, confirmed from ezyRTS.xlsm 'Usage Profile and Outdoor'!D38:D61
 const PDR_PROFILE_24 = [
-  87, 92, 96, 99, 100, 98, 93, 84, 71, 56, 39, 23,
-  11, 3, 0, 3, 10, 21, 34, 47, 58, 68, 76, 82,
+  88, 92, 95, 98, 100, 98, 91, 74, 55, 38, 23, 13,
+  5, 0, 0, 6, 14, 24, 39, 50, 59, 68, 75, 82,
 ];
 
 /**
@@ -2826,7 +2835,7 @@ buildRts2MaterialsFromDatabase();
 // (Browser: include this file with a <script> tag; every function and
 //  constant above is also available as a global.)
 // ============================================================
-const RTS_COOLING_LOAD_VERSION = '2.0.0';
+const RTS_COOLING_LOAD_VERSION = '2.1.0';
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     RTS_COOLING_LOAD_VERSION,
@@ -2845,6 +2854,7 @@ if (typeof module !== 'undefined' && module.exports) {
     rts3CarrollF,
     rts3DenseSolve,
     rts2Compute,
+    rts2ComputeSurfaces,
     buildRts2MaterialsFromDatabase,
     parseWeatherFile,
     norm,
