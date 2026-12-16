@@ -2,11 +2,11 @@
 
 An open-source JavaScript engine implementing the **ASHRAE Radiant Time Series (RTS) method** for nonresidential cooling load calculation (ASHRAE Handbook—Fundamentals, Chapter 18).
 
-Single file, no dependencies, no build step. Works in Node.js (`require`) and in the browser (`<script>`; every function and constant becomes a global).
+Single file, no dependencies. Works in Node.js (`require`) and in the browser (`<script>`; every function and constant becomes a global). The source is organised as one module per calculation step in `src/`; `rts-cooling-load.js` is built from them with `node build.js`.
 
 > This engine is the calculation part of the ezyRTS web application ([ezyhvac.com](https://ezyhvac.com)). The user interface is **not** part of this repository.
 
-**Version 2.1.0** updates the radiant heat-balance solver and hourly temperature profile, and adds explicit surface assemblies. The existing v2 API remains available; numerical results can change. See [Changes from v2.0.0](#changes-from-v200). The v2 engine replaces the table-based v1.0.0 engine and is not backward compatible with v1 (see [Changes from v1.0.0](#changes-from-v100)).
+**Version 2.1.1** rejects layers that name an unknown material (previously skipped without notice). **Version 2.1.0** adds the modular source tree and the build script, and updates the design-day temperature profile to ASHRAE Handbook—Fundamentals 2021, Chapter 14, Table 6; it also corrects the radiation coupling in the radiant-time-factor solver, which changes the factors by at most 0.15 pp in r0 (see [CHANGELOG.md](CHANGELOG.md)). Version 2.0.0 replaced the table-based v1.0.0 engine and is not backward compatible with it (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## What it does
 
@@ -78,39 +78,66 @@ node test/regression.js
 
 The regression script checks the radiant-time-factor solver (hour-0 factors, 100 % sums, energy balance), the SHGC curves, and the U = 1/R identity and 100 % sum of the conduction time factors for every preset assembly. Its reference numbers come from the same solvers and only detect unintended changes; they are not an external validation.
 
+Comparisons with independent references (ASHRAE CTS and RTF generators, Handbook example) are documented in [`docs/VALIDATION.md`](docs/VALIDATION.md); `node test/rtf_sweep.js` runs the 864-case radiant-time-factor sweep.
+
+```bash
+npm install          # installs acorn (dev dependency) for the parity check
+node tools/parity.js <build A> <build B>
+```
+
+`tools/parity.js` compares two builds of the engine: every exported function must have identical code tokens (whitespace ignored) and every exported constant must be deep-equal. It is how the v2.1.0 build was verified against v2.0.0 (identical functions; two data constants changed, see CHANGELOG).
+
 To reproduce a full room calculation without writing code, use the web interface at [ezyhvac.com](https://ezyhvac.com/Coolingload) with your own weather file.
 
 ## Repository structure
 
 ```
-rts-cooling-load.js      the engine (single file)
+rts-cooling-load.js      the engine (single file, built from src/)
+src/                     source modules, one per calculation step (order in src/ORDER)
+  reference-data.js      material properties, glazing groups, SHGC curve coefficients, presets
+  rts.js                 radiant time factors (rts2Compute)
+  weather-parser.js      weather-workbook parsing (no climatic data included)
+  weather-hourly.js      24-hour design-day temperature profiles
+  solar.js               solar position and clear-sky irradiance
+  cts.js                 conduction time factors (computeCtsFromLayers)
+  opaque-load.js         sol-air temperature, wall and roof cooling load
+  window.js              window heat gain and cooling load
+  internal-loads.js      occupants, lighting, equipment, miscellaneous
+  outdoor-air.js         outdoor air, psychrometrics, apparatus dew point
+  combine.js             12-month room aggregation and peak search
+  output-summary.js      design summary (RSHR, supply air)
+  room-state.js          plain-object room model for host applications
+build.js                 concatenates src/ into rts-cooling-load.js (node build.js [version])
+tools/parity.js          function-for-function comparison of two builds
 examples/basic_usage.js  usage example (fictitious weather values)
+examples/reference_roof_cts.js   CTS of the reference generator's metal-deck roof (docs/VALIDATION.md §2)
+examples/reference_zone_rtf.js   RTF of the reference generator's zone (docs/VALIDATION.md §4)
 test/regression.js       regression checks
+test/rtf_sweep.js        864-case convergence and energy-balance sweep
 docs/API.md              function reference
+docs/METHODS.md          calculation methods, equations and numerical settings
+docs/VALIDATION.md       verification and validation: inputs, results, how to reproduce
+docs/CTS_Solver_Method_and_Validation.md   conduction time factor solver: theory and verification
+docs/RTS_Solver_Method_and_Validation.md   radiant time factor solver: theory and verification
+CHANGELOG.md             version history
 CITATION.cff             citation metadata
 LICENSE, LICENSE.txt     MIT licence
 ```
 
-## Changes from v2.0.0
+To modify the engine, edit the module in `src/` and rebuild:
 
-- The radiant heat-balance matrix and forcing now use the current hourly radiation coefficients on each iteration. The reference-zone energy balances are within 1e-6 of unity.
-- `rts2ComputeSurfaces(spec, mode)` accepts explicit surface areas, layer assemblies and convection coefficients, with optional solar shares. `rts2Compute()` delegates to this solver.
-- `PDR_PROFILE_24` follows the hourly profile supplied with the v2.1.0 software.
-- Regression references, package version and citation metadata are updated to v2.1.0. Existing bilingual glazing descriptions are retained.
+```bash
+node build.js 2.1.1      # writes rts-cooling-load.js
+node test/regression.js
+```
 
-These are numerical regression checks against the supplied software, not independent engineering validation. See [CHANGELOG.md](CHANGELOG.md) for release details.
+## Version history
 
-## Changes from v1.0.0
-
-- Conduction and radiant time factors are computed at run time; the tabulated `WALL_CTS`, `ROOF_CTS`, `NSRTS` and `SRTS` are removed.
-- SHGC comes from curve coefficients (`SHGC_CURVE_COEFFS`, `shgcAtAngle()`); the angle table `SHGC_TABLE` now holds `{name, shgc0, curve}`.
-- The built-in weather table `TH_PROVINCE_WEATHER` and the ventilation tables are removed.
-- `computeUFactor()` is removed; `computeCtsFromLayers()` returns U = 1/R as `uExactWm2K`.
-- Function and constant names follow the ezyRTS web application.
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Citing this software
 
-Please cite this software if you use it in academic work — see [`CITATION.cff`](CITATION.cff). The accompanying article is listed in the supplied metadata for Results in Engineering; publication details will be added when available.
+Please cite this software if you use it in academic work — see [`CITATION.cff`](CITATION.cff). The accompanying article (Results in Engineering) will be added when published.
 
 ## License
 

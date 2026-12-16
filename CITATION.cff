@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "RTS Cooling Load: An Open-Source JavaScript Engine Implementing the ASHRAE Radiant Time Series Method"
-version: 2.1.0
-date-released: 2026-10-30
+version: 2.1.1
+date-released: 2026-12-16
 license: MIT
 repository-code: "https://github.com/nopparatka/rts-cooling-load"
 authors:

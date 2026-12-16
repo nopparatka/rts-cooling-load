@@ -1,13 +1,13 @@
-# RTS Cooling Load v2.1.0 — API reference
+# RTS Cooling Load v2.1.1 — API reference
 
 `const rts = require('./rts-cooling-load.js')` (Node.js), or load the file with a `<script>` tag (browser globals).
-`rts.RTS_COOLING_LOAD_VERSION` is `'2.1.0'`.
+`rts.RTS_COOLING_LOAD_VERSION` is `'2.1.1'`.
 
 Units: SI. Temperatures °C, areas m², U-factors W/(m²·K), loads W, angles degrees.
 24-value series are indexed 0–23 for hours 1–24. Monthly arrays are indexed 0–11 for January–December.
 Time-factor series (CTS, RTS) are in percent and sum to 100.
 
-The main functions are listed below. Every other top-level function and constant in the file is also exported; those not listed here are internal helpers and may change between versions.
+The main functions are listed below. Every other top-level function and constant in the file is also exported (the file is built from the modules in `src/`, one per calculation step; see the README); those not listed here are internal helpers and may change between versions.
 
 ---
 
@@ -22,7 +22,7 @@ The main functions are listed below. Every other top-level function and constant
 | `ACTIVITY_LEVELS` | Occupant heat gain `{name, sensible, latent, radiantFrac, met}` (W per person) |
 | `LIGHTING_FIXTURES` | `{name, radiantFrac, convFrac}` |
 | `EQUIPMENT_COOLING_TYPES` | Radiant/convective split by equipment cooling type |
-| `PDR_PROFILE_24` | Hourly fraction of the daily temperature range used to build outdoor temperature profiles |
+| `PDR_PROFILE_24` | Hourly fraction of the daily temperature range (%) used to build outdoor dry-bulb and wet-bulb profiles — ASHRAE Handbook—Fundamentals 2021, Ch. 14, Table 6 |
 | `COUNTRY_TZ` | `{country, tz}` — used only to resolve a country name read from a weather workbook |
 
 No climatic data and no conduction or radiant time factor tables are included.
@@ -48,20 +48,14 @@ No climatic data and no conduction or radiant time factor tables are included.
 - `carpet`: `true | false`
 - `furnFrac`: furnishing fraction of floor area, 0–1
 - `mode`: `'nonsolar' | 'solar'`
-- `opt`: `{W, D, H}` zone dimensions (m), `glassFrac` (glazed fraction of the exterior wall), `partFrac` (partition fraction of the total wall area). Legacy `dt`, `iters`, `maxCyc` fields are accepted but do not override the solver constants; the actual configuration is returned in `settings`.
-- Returns `{rtf, balance, cycles, converged, settings}`: `rtf` — 24 values (%); `balance` — energy balance of the zone response (1 = exact)
+- `opt`: `{W, D, H}` zone dimensions (m), `glassFrac` (glazed fraction of the exterior wall), `partFrac` (partition fraction of the total wall area). Other properties (`dt`, `iters`, `maxCyc`, passed by older callers) are ignored; the numerical settings are fixed and returned in `settings`.
+- Returns `{rtf, balance, cycles, converged, settings}`: `rtf` — 24 values (%); `balance` — energy removed / pulse energy (1 = exact; equal to 1 within 10⁻⁶ in v2.1.0); `cycles` — outer iterations used; `converged` — tolerance met within the cap
 
 ### `rts2ComputeSurfaces(spec, mode)`
-
-Computes the same result for an explicit surface assembly, using the current hourly radiation coefficient in each iteration of the cyclic heat-balance solve.
-
-- `spec`: at least four surfaces, each `{name, area, layers, hc, solarTarget?, solarShare?}`.
-- `area`: positive surface area (m²); `hc`: convection coefficient (W/(m²·K)).
-- `layers`: nonempty array of material codes used by `rts3Kernel()`, for example `['plas15', 'brick100', 'plas15']`. Codes are keys of `RTS2_MAT`, which supplies thickness and physical properties; these are not `MATERIALS` names or CTS layer objects.
-- `mode`: `'nonsolar' | 'solar'`.
-- Nonsolar input is distributed by emissivity-weighted area. Solar input is distributed by area over surfaces with `solarTarget: true`, or by explicit `solarShare` fractions if any are supplied. Explicit shares must be nonnegative and sum to 1; callers are responsible for validating them.
-- Returns `{rtf, balance, cycles, converged, settings}` as above. Check `converged` and `balance` before accepting a result.
-- Throws for an invalid mode, fewer than four surfaces, no solar target when using area distribution, a singular matrix, or a nonpositive calculated load.
+Same solver for a zone given surface by surface (used by `rts2Compute()`; see `examples/reference_zone_rtf.js`).
+- `spec`: array of `{name, area, layers, hc, solarTarget, solarShare}` — `area` in m²; `layers` — codes in `RTS2_MAT`, ordered from the far face to the room side, without surface films (new codes can be added to `RTS2_MAT`, then call `rts3ClearKernelCache()`); `hc` — inside convection coefficient, W/(m²·K); solar pulse by `solarShare` fractions if any surface has one, otherwise over `solarTarget` surfaces by area
+- `mode`: `'nonsolar' | 'solar'`
+- Returns the same object as `rts2Compute()`
 
 ## Solar and window
 
@@ -90,10 +84,12 @@ Returns `{hourly, correction, convFraction}`; `hourly[h].totalCoolingLoad` is th
 - Lighting: `{watt, fixtureIndex, usageProfile24, nsRts24}`
 - Equipment: `{sensibleW, latentW, coolingTypeIndex, usageProfile24, nsRts24}`
 
-`usageProfile24` holds fractions 0–1. The result's `hourly[h].total` is the cooling load (W); occupants and equipment also report latent load. See the comments above each function for the full field list.
+- Miscellaneous (`calcMiscLoad24`): `{sensibleW, latentW, usageProfile24}` — 100 % instantaneous, no radiant time series
+
+`count` is the number of occupants; `activityLevelIndex`, `fixtureIndex` and `coolingTypeIndex` index `ACTIVITY_LEVELS`, `LIGHTING_FIXTURES` and `EQUIPMENT_COOLING_TYPES`; `watt`, `sensibleW` and `latentW` are in W; `usageProfile24` holds 24 hourly fractions 0–1; `nsRts24` is the nonsolar radiant time series (%). Each function returns `{hourly}`, 24 entries with `total` (cooling load, W); occupants, equipment and miscellaneous also report `latent`.
 
 ### `calcOutdoorAirLoad24(p)`, `calcOutdoorAirLoad24WithTreatment(p)`
-Outdoor-air sensible and latent loads. The second adds `treatmentType: 'none' | 'doas' | 'erv' | 'hrv'` with `doasTemp`, `doasRH`, `tempEffPct`, `enthalpyEffPct` as applicable. See the function comments for the input fields.
+Outdoor-air sensible and latent loads. Inputs `p = {flowLs, roomTemp, roomRH, elevM, outdoorTempHourly24, outdoorRH24, usageProfile24}`: outdoor-air flow (L/s), room dry-bulb (°C), room RH (0–1), site elevation (m), 24 hourly outdoor dry-bulb temperatures (°C), 24 hourly outdoor RH values (0–1; from `hourlyOutdoorRHForMonth()`) and 24 usage fractions. The second function adds `treatmentType: 'none' | 'doas' | 'erv' | 'hrv'` with `doasTemp` (°C) and `doasRH` (0–1) for DOAS, `tempEffPct` (0–100) for ERV/HRV and `enthalpyEffPct` (0–100) for ERV. Both return `{hourly}` with `sensible`, `latent` and `total` (W).
 
 ### 12-month wrappers
 `calcOpaqueSurfaceCoolingLoad12Month(p)` and `calcWindowCoolingLoad12Month(p)` loop over the 21st of each month using `p.weatherData`, but they use the **0.4 %** design dry-bulb for every month and keep the `taub`/`taud` given in `p.solar` **for all months**. The web application instead loops the 24-hour functions month by month with each month's `taub`/`taud` and the selected design percentile — as shown in [`examples/basic_usage.js`](../examples/basic_usage.js).
@@ -101,10 +97,10 @@ Outdoor-air sensible and latent loads. The second adds `treatmentType: 'none' | 
 ## Room totals
 
 ### `combineRoomLoad12Month(components, safetyFactors)`
-Adds component results at the same month and hour and applies `safetyFactors = {ductLossPct, fanHeatGainPct, overallSafetyFactorPct}`. Returns `{perMonth, peak}`. Input shape: see the function comment.
+Adds component results at the same month and hour and applies `safetyFactors = {ductLossPct, fanHeatGainPct, overallSafetyFactorPct}`. Returns `{perMonth, peak}` with `peak = {month, hour, designTotal}`. `components` holds 12 × 24 hourly results per component, as returned by the component functions: `walls`, `windows`, `roofs`, `ceilings`, `partitions`, `floors` (arrays of components, each `[month][hour]` with `totalCoolingLoad`), `occupants`, `lighting`, `equipment`, `miscellaneous` (each with `total`, and `latent` where applicable) and `outdoorAir` (`[month][hour]` with `sensible` and `latent`).
 
 ### `calcOutputSummary(p)`
-`p = {designSensible, designLatent, roomTemp, supplyAirTemp, …}` → RSHR, TSHR and supply-air values. See the function comment.
+`p = {designSensible, designLatent, roomTemp, supplyAirTemp}` — the peak-hour sensible and latent design loads (W) from `combineRoomLoad12Month()`, room dry-bulb (°C) and chosen supply-air temperature (°C). Returns `{designSensible, designLatent, designTotal, RSHR, TSHR, supplyAirFlowLs}`.
 
 ## Outdoor conditions and psychrometrics
 

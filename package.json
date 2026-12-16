@@ -1,20 +1,26 @@
 {
   "name": "rts-cooling-load",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Open-source JavaScript engine implementing the ASHRAE Radiant Time Series (RTS) method for nonresidential cooling load calculation (ASHRAE Handbook—Fundamentals, Chapter 18).",
   "main": "rts-cooling-load.js",
   "files": [
     "rts-cooling-load.js",
+    "src/",
+    "build.js",
     "LICENSE",
     "README.md",
+    "CHANGELOG.md",
     "CITATION.cff",
     "docs/",
     "examples/",
-    "test/"
+    "test/",
+    "tools/"
   ],
   "scripts": {
+    "build": "node build.js",
     "test": "node test/regression.js",
-    "example": "node examples/basic_usage.js"
+    "example": "node examples/basic_usage.js",
+    "parity": "node tools/parity.js"
   },
   "keywords": [
     "ashrae",
@@ -34,5 +40,8 @@
   },
   "engines": {
     "node": ">=14"
+  },
+  "devDependencies": {
+    "acorn": "^8.0.0"
   }
 }
